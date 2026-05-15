@@ -23,8 +23,3 @@ class Player_ball_assigner:
                     minimun_distance = distance
                     assigned_player = player_id
         return assigned_player
-                
-            
-        
-            
-        
