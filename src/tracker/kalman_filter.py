@@ -55,25 +55,25 @@ class BallKalman:
         return self.x[2, 0], self.x[3, 0]
 
 
-    def select_best_ball_detection(detections, pred_x, pred_y, max_distance=50.0):
-        """Return the closest valid ball detection near the predicted position."""
-        best_det = None
-        best_dist = float("inf")
+def select_best_ball_detection(detections, pred_x, pred_y, max_distance=50.0):
+    """Return the closest valid ball detection near the predicted position."""
+    best_det = None
+    best_dist = float("inf")
 
-        for det in detections:
-            x1, y1, x2, y2, conf = det
-            cx = (x1 + x2) / 2
-            cy = (y1 + y2) / 2
+    for det in detections:
+        x1, y1, x2, y2, conf = det
+        cx = (x1 + x2) / 2
+        cy = (y1 + y2) / 2
 
-            dist = np.hypot(cx - pred_x, cy - pred_y)
-            if dist < best_dist:
-                best_dist = dist
-                best_det = det
+        dist = np.hypot(cx - pred_x, cy - pred_y)
+        if dist < best_dist:
+            best_dist = dist
+            best_det = det
 
-        if best_det is not None and best_dist < max_distance:
-            x1, y1, x2, y2, conf = best_det
-            cx = (x1 + x2) / 2
-            cy = (y1 + y2) / 2
-            return best_det, cx, cy
+    if best_det is not None and best_dist < max_distance:
+        x1, y1, x2, y2, conf = best_det
+        cx = (x1 + x2) / 2
+        cy = (y1 + y2) / 2
+        return best_det, cx, cy
 
-        return None, None, None
+    return None, None, None
