@@ -10,6 +10,7 @@ from utils import read_video, save_video
 from tracker import Tracker
 from team_assigner import TeamAssigner
 from player_ball_assigner import Player_ball_assigner
+from camera_movement_estimator import CameraMovementEstimator
 
 def main():
     input_video_path = "/kaggle/working/tracking_football_player/src/input_videos/08fd33_4.mp4" 
@@ -25,6 +26,15 @@ def main():
                                       stub_path=stub_path)
     
     tracks["ball"] = tracker.interpolate_ball_positions(tracks["ball"])
+    
+    # Ước tính và bù trừ chuyển động camera
+    camera_movement_estimator = CameraMovementEstimator(video_frames[0])
+    camera_movement_per_frame = camera_movement_estimator.get_camera_movement(
+        video_frames,
+        read_from_stub=False,
+        stub_path=None
+    )
+    camera_movement_estimator.adjust_positions_to_tracks(tracks, camera_movement_per_frame)
     
     team_assigner = TeamAssigner()
     team_assigner.assign_team_color(video_frames[0], tracks["players"][0])
@@ -54,7 +64,13 @@ def main():
             team_ball_control.append(team_ball_control[-1] if team_ball_control else None)
             
     team_ball_control = np.array(team_ball_control)
+
+    # Vẽ annotations lên video
     output_video_frames = tracker.draw_annotations(video_frames, tracks, team_ball_control)
+    
+    # Vẽ thông tin chuyển động camera lên video
+    output_video_frames = camera_movement_estimator.draw_camera_movement(output_video_frames, camera_movement_per_frame)
+    
     save_video(output_video_frames, output_video_path)
     
 if __name__ == "__main__":
