@@ -7,7 +7,6 @@ import cv2
 import numpy as np
 
 sys.path.append(".../")
-from .kalman_filter import BallKalman, select_best_ball_detection
 from utils import get_center_of_bbox, get_bbox_width
 
 class Tracker:
@@ -15,63 +14,79 @@ class Tracker:
     def __init__(self, model_path):
         self.model = YOLO(model_path)
         self.tracker = sv.ByteTrack()
-        
-    # Nội suy vị trí bóng bằng Kalman filter
-    def interpolate_ball_positions(self, ball_positions, max_distance=50.0, dt=1.0):
-        detections = []
-        for frame_ball in ball_positions:
+    # Nội suy vị trí bóng bằng phương pháp tuyến tính (linear interpolation)
+    def interpolate_ball_positions(self, ball_positions, camera_movement=None):
+        # Trích xuất bboxes
+        bboxes = []
+        for frame_idx, frame_ball in enumerate(ball_positions):
             if 1 in frame_ball and frame_ball[1].get("bbox") is not None:
                 x1, y1, x2, y2 = frame_ball[1]["bbox"]
-                detections.append([x1, y1, x2, y2, 1.0])
+                if camera_movement is not None:
+                    # Chuyển về hệ tọa độ tĩnh của frame đầu tiên bằng cách trừ đi chuyển động camera
+                    dx, dy = camera_movement[frame_idx]
+                    x1, y1, x2, y2 = x1 - dx, y1 - dy, x2 - dx, y2 - dy
+                bboxes.append([x1, y1, x2, y2])
             else:
-                detections.append(None)
-
-        first_valid = next((idx for idx, det in enumerate(detections) if det is not None), None)
+                bboxes.append(None)
+        
+        # Nếu không tìm thấy bóng ở bất kỳ frame nào
+        first_valid = next((idx for idx, bbox in enumerate(bboxes) if bbox is not None), None)
         if first_valid is None:
             return ball_positions
-
-        x1, y1, x2, y2, _ = detections[first_valid]
-        cx_init = (x1 + x2) / 2
-        cy_init = (y1 + y2) / 2
-        kalman = BallKalman(cx_init, cy_init)
-        last_bbox = [x1, y1, x2, y2]
-
+            
+        valid_indices = [idx for idx, bbox in enumerate(bboxes) if bbox is not None]
+        interpolated_bboxes = bboxes.copy()
+        
+        # Thực hiện nội suy tuyến tính giữa các điểm phát hiện được
+        for i in range(len(valid_indices) - 1):
+            start_idx = valid_indices[i]
+            end_idx = valid_indices[i+1]
+            
+            start_bbox = bboxes[start_idx]
+            end_bbox = bboxes[end_idx]
+            
+            num_frames = end_idx - start_idx
+            for j in range(1, num_frames):
+                curr_idx = start_idx + j
+                t = j / num_frames
+                
+                x1 = start_bbox[0] + t * (end_bbox[0] - start_bbox[0])
+                y1 = start_bbox[1] + t * (end_bbox[1] - start_bbox[1])
+                x2 = start_bbox[2] + t * (end_bbox[2] - start_bbox[2])
+                y2 = start_bbox[3] + t * (end_bbox[3] - start_bbox[3])
+                
+                interpolated_bboxes[curr_idx] = [x1, y1, x2, y2]
+                
+        # Ghi đè ngược lại và chuyển về tọa độ camera động nếu cần để vẽ
         smoothed_ball_positions = []
-        for frame_idx, det in enumerate(detections):
+        for frame_idx, bbox in enumerate(interpolated_bboxes):
             if frame_idx < first_valid:
                 smoothed_ball_positions.append({})
-                continue
-
-            if frame_idx == first_valid:
-                smoothed_ball_positions.append({1: {"bbox": last_bbox}})
-                continue
-
-            pred_x, pred_y = kalman.predict(dt)
-            if det is not None:
-                best_det, cx_det, cy_det = select_best_ball_detection([det], pred_x, pred_y, max_distance)
-                if best_det is not None:
-                    x1, y1, x2, y2, _ = best_det
-                    last_bbox = [x1, y1, x2, y2]
-                    kalman.update(cx_det, cy_det, dt)
+            else:
+                if bbox is not None:
+                    final_bbox = bbox.copy()
+                    if camera_movement is not None:
+                        # Khôi phục về hệ tọa độ camera động hiện tại để vẽ
+                        dx, dy = camera_movement[frame_idx]
+                        final_bbox = [final_bbox[0] + dx, final_bbox[1] + dy, final_bbox[2] + dx, final_bbox[3] + dy]
+                    smoothed_ball_positions.append({1: {"bbox": final_bbox}})
+                else:
+                    # Forward-fill cho các frame ở cuối sau valid detection cuối cùng
+                    last_valid_idx = valid_indices[-1]
+                    last_bbox = bboxes[last_valid_idx].copy()
+                    if camera_movement is not None:
+                        dx, dy = camera_movement[frame_idx]
+                        last_bbox = [last_bbox[0] + dx, last_bbox[1] + dy, last_bbox[2] + dx, last_bbox[3] + dy]
                     smoothed_ball_positions.append({1: {"bbox": last_bbox}})
-                    continue
-
-            width = last_bbox[2] - last_bbox[0]
-            height = last_bbox[3] - last_bbox[1]
-            x1 = pred_x - width / 2
-            y1 = pred_y - height / 2
-            x2 = pred_x + width / 2
-            y2 = pred_y + height / 2
-            smoothed_ball_positions.append({1: {"bbox": [x1, y1, x2, y2]}})
 
         return smoothed_ball_positions
     
     #Detect object
     def detect_frames(self, frames):
-        batch_size = 20
+        batch_size = 40
         detections = []
         for i in range(0, len(frames), batch_size):
-            detections_batch = self.model.predict(frames[i:i+batch_size], conf = 0.1, device = 0, max_det = 50, imgsz = 1024)
+            detections_batch = self.model.predict(frames[i:i+batch_size], conf = 0.1, device = [0,1], max_det = 50, imgsz = 1024)
             detections += detections_batch
         return detections 
     
@@ -122,12 +137,48 @@ class Tracker:
                     tracks["referees"][frame_num][track_id] = {"bbox" : bbox}
 
             #Đánh nhãn + bbox cho ball 
+            prev_ball_position = None
+            for j in range(frame_num - 1, max(frame_num - 10, -1), -1):
+                if 1 in tracks["ball"][j]:
+                    prev_bbox = tracks["ball"][j][1]["bbox"]
+                    prev_ball_position = get_center_of_bbox(prev_bbox)
+                    break
+
+            if (frame_num > 0 and 1 in tracks["ball"][frame_num - 1]):
+                prev_ball_position = tracks["ball"][frame_num - 1][1]['bbox']
+                prev_ball_position = get_center_of_bbox(prev_ball_position)
+            
+            ball_detections = []
             for frame_detection in detection_supervision:
                 bbox = frame_detection[0].tolist()
                 cls_id = frame_detection[3]
+                conf = float(frame_detection[2])
                 
                 if cls_id == cls_name_inv["ball"]:
-                    tracks["ball"][frame_num][1] = {"bbox" : bbox}
+                    ball_detections.append((bbox, conf))
+            
+            if (len(ball_detections) == 1):
+                bbox = ball_detections[0][0]
+                if (prev_ball_position is not None):
+                    cx = (bbox[0] + bbox[2]) / 2
+                    cy = (bbox[1] + bbox[3]) / 2
+                    
+                    dist = ((cx - prev_ball_position[0])**2 + (cy - prev_ball_position[1])**2)**0.5
+                    if dist < 75:
+                        tracks["ball"][frame_num][1] = {"bbox" : ball_detections[0][0], "conf": ball_detections[0][1]}
+                else:
+                    tracks["ball"][frame_num][1] = {"bbox" : ball_detections[0][0], "conf": ball_detections[0][1]}    
+            elif len(ball_detections) > 1:
+                if (prev_ball_position is not None):
+                    best = min(ball_detections, key=lambda d: (
+                        ((d[0][0] + d[0][2])/2 - prev_ball_position[0]) ** 2 +
+                        ((d[0][1] + d[0][3])/2 - prev_ball_position[1]) ** 2
+                    ))
+                else:
+                    best = max(ball_detections, key=lambda d: d[1])
+
+                tracks["ball"][frame_num][1] = {"bbox": best[0]}
+
                     
         if stub_path is not None:
             with open(stub_path,'wb') as f:

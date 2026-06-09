@@ -36,6 +36,8 @@ class CameraMovementEstimator:
         old_gray = cv2.cvtColor(frames[0], cv2.COLOR_BGR2GRAY)
         old_features = cv2.goodFeaturesToTrack(old_gray, **self.features)
         
+        cumulative_x, cumulative_y = 0, 0
+        
         for frame_num in range(1, len(frames)):
             frame_gray = cv2.cvtColor(frames[frame_num], cv2.COLOR_BGR2GRAY)
             new_features, _, _ = cv2.calcOpticalFlowPyrLK(old_gray, frame_gray, old_features, None, **self.lk_params)
@@ -52,9 +54,11 @@ class CameraMovementEstimator:
                     camera_movement_x, camera_movement_y = measure_xy_distance(old_features_point, new_features_point)
             
             if max_distance > self.minimun_distance:
-                camera_movement[frame_num] = [camera_movement_x, camera_movement_y]
+                cumulative_x += camera_movement_x
+                cumulative_y += camera_movement_y
                 old_features = cv2.goodFeaturesToTrack(frame_gray, **self.features)
             
+            camera_movement[frame_num] = [cumulative_x, cumulative_y]
             old_gray = frame_gray.copy()
         
         if stub_path is not None:
